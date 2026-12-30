@@ -1,6 +1,6 @@
 # Brand monitoring agent
 
-**Live app:** (link goes here after deployment)
+**Live app:** https://brand-monitoring-agent.streamlit.app
 
 Reads real customer reviews, notices when sentiment shifts, works out why, drafts replies and alerts a person.
 Rebuilt in December 2026 from the design of my AI Mini Agents internship project. All results below come from this version.

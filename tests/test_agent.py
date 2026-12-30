@@ -88,7 +88,7 @@ class ScriptedModel:
         self.moves, self.sent = list(moves), []
         self.chat = NS(completions=NS(create=self.create))
 
-    def create(self, model, messages, tools):
+    def create(self, model, messages, tools, **extra):
         from openai.types.chat import ChatCompletionMessage
         self.sent.append(list(messages))
         move = self.moves.pop(0)
@@ -125,3 +125,22 @@ def test_agent_stops_at_the_step_limit(telegram):
     model = ScriptedModel([("list_brands", {})] * 50)
     out = agent.run(telegram, "Investigate", client=model, model="scripted", max_steps=5)
     assert not out["finished"] and len(out["trace"]) == 5
+
+
+def test_busy_model_is_replaced_and_never_waits_silently(monkeypatch):
+    import httpx
+    from openai import APIStatusError, APITimeoutError
+    monkeypatch.setattr(agent.time, "sleep", lambda s: None)
+    req, asked, notes = httpx.Request("POST", "http://x"), [], []
+    def create(model, **k):
+        asked.append(model)
+        if model == "a":
+            raise APITimeoutError(req)
+        if model == "b":
+            raise APIStatusError("busy", response=httpx.Response(503, request=req), body=None)
+        return "answer"
+    client = NS(chat=NS(completions=NS(create=create)))
+    assert agent.ask_model(client, ["a", "b", "c"], [], notes.append) == ("answer", "c")
+    assert asked == ["a", "b", "b", "c"] and len(notes) >= 4
+    with pytest.raises(agent.ModelUnavailable, match="overloaded"):
+        agent.ask_model(client, ["b"], [], notes.append)

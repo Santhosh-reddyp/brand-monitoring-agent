@@ -50,7 +50,7 @@ def main() -> None:
                         print(f"    \"{x['text'][:140]}\"")
         else:
             task = a.task or f"Investigate {one['brand'].iloc[0]} and brief the brand team."
-            out = agent.run(one, task, on_step=lambda t: print(f"  [{t['step']}] {t['tool']} {t['args']}"))
+            out = agent.run(one, task, on_note=lambda n: print(f"  {n}"), on_step=lambda t: print(f"  [{t['step']}] {t['tool']} {t['args']}"))
             r = out["report"]
             print(f"\n{r['headline']}\n\n{r['report']}" if r else f"\nNo report: {out['note']}")
             print(f"\n{len(out['queued'])} item(s) waiting for your approval. Open:  streamlit run app.py")

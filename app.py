@@ -119,15 +119,15 @@ with tab_agent:
             if stop:
                 raise RuntimeError(stop)
             with st.status("Investigating...", expanded=True) as status:
-                out = agent.run(df, task[:600], client=client, model=model, on_step=lambda t: st.write(
+                now = st.empty()
+                out = agent.run(df, task[:600], client=client, model=model, on_note=now.caption, on_step=lambda t: st.write(
                     f"{t['step']}. {t['tool'].replace('_', ' ')}" + (" (refused)" if "error" in t["result"] else "")))
                 status.update(label="Done" if out["finished"] else "Stopped without a report",
                               state="complete" if out["finished"] else "error")
             st.session_state["out"] = out
             finished = True
         except Exception as e:
-            busy = getattr(e, "status_code", None)
-            st.error("The AI model is busy. Try again in a minute." if busy else f"The agent could not run. {e}")
+            st.error(f"The agent could not run. {e}")
         if finished:
             st.rerun()  # refresh the approval count
     out = st.session_state.get("out")

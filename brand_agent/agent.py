@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from datetime import datetime, timezone
 
 from . import sources
@@ -32,6 +33,47 @@ PROVIDERS = {
 }
 
 
+# If the first model is busy or slow, try the next. Free Gemini models only.
+BACKUPS = {"gemini-3.8-flash": ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]}
+
+
+class ModelUnavailable(RuntimeError):
+    pass
+
+
+def ask_model(client, models: list[str], messages: list, note) -> tuple:
+    """One model call that never waits silently. Returns (reply, model that answered)."""
+    from openai import APIConnectionError, APIStatusError, APITimeoutError
+    problem = "no answer"
+    for model in models:
+        for attempt in range(2):
+            note(f"Thinking with {model}" + (" (second try)" if attempt else ""))
+            try:
+                extra = {"reasoning_effort": "low"} if model.startswith("gemini") else {}
+                return client.chat.completions.create(model=model, messages=messages, tools=SCHEMAS, **extra), model
+            except APITimeoutError:
+                problem = "it took too long to answer"
+                break
+            except APIConnectionError:
+                problem = "it could not be reached"
+            except APIStatusError as e:
+                print(f"model {model}: {e.status_code} {str(e.message)[:300]}", flush=True)
+                text = str(e.message).lower()
+                if e.status_code in (401, 403) or "api key" in text or "api_key" in text:
+                    raise ModelUnavailable("The model key was not accepted. Check it in the app's Secrets.") from None
+                if e.status_code == 400:
+                    raise ModelUnavailable("The model rejected the request (error 400).") from None
+                problem = {429: "its free limit is used up for now", 404: "it is not available to this key"}.get(
+                    e.status_code, f"it is overloaded (error {e.status_code})")
+                if e.status_code == 404 or "perday" in text.replace(" ", "").replace("_", ""):
+                    break
+            if attempt == 0:
+                wait = 20 if "limit" in problem else 4
+                note(f"{model}: {problem}. Waiting {wait} seconds")
+                time.sleep(wait)
+    raise ModelUnavailable(f"The AI model did not answer: {problem}. Please try again in a few minutes.")
+
+
 def load_env() -> None:
     path = sources.DATA.parent / ".env"
     if path.exists():
@@ -51,27 +93,29 @@ def connect():
         if not chosen:
             raise RuntimeError("Set AGENT_MODEL as well as LLM_BASE_URL in .env")
         return OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ.get("LLM_API_KEY", "none"),
-                      max_retries=6, timeout=180), chosen
+                      max_retries=0, timeout=45), chosen
     for var, url, model in PROVIDERS.values():
         if os.environ.get(var):
             if not (chosen or model):
                 raise RuntimeError(f"Set AGENT_MODEL in .env to the model name shown in your {var.split('_')[0]} console")
-            # Retries wait and try again when a free plan says "too many requests".
-            return OpenAI(base_url=url, api_key=os.environ[var], max_retries=6, timeout=180), chosen or model
+            return OpenAI(base_url=url, api_key=os.environ[var], max_retries=0, timeout=45), chosen or model
     raise RuntimeError("No model key found. Copy .env.example to .env and add one key (Gemini has a free tier).")
 
 
-def run(data, task: str, client=None, model: str | None = None, max_steps: int = 16, on_step=None) -> dict:
+def run(data, task: str, client=None, model: str | None = None, max_steps: int = 16, on_step=None, on_note=None) -> dict:
     """Run the agent on scored reviews. on_step(dict) is called after every tool use."""
     if client is None:
         client, model = connect()
     box = Toolbox(data)
+    note = on_note or (lambda text: None)
+    models = [model, *BACKUPS.get(model, [])]
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task}]
     trace, last_text, nudged = [], "", False
     for step in range(1, max_steps + 1):
         if step == max_steps - 1:
             messages.append({"role": "user", "content": "You are nearly out of steps. Call finish_report now."})
-        reply = client.chat.completions.create(model=model, messages=messages, tools=SCHEMAS)
+        reply, model = ask_model(client, models, messages, note)
+        models = [model]  # stay with the one that answered: they cannot read each other's notes
         msg = reply.choices[0].message
         # Keep everything the provider sent: Gemini needs its hidden 'thought signature' back.
         messages.append(msg.model_dump(exclude_none=True))

@@ -1,0 +1,125 @@
+{
+ "feed": {
+  "entry": [
+   {
+    "id": {
+     "label": "14973498116"
+    },
+    "updated": {
+     "label": "2026-12-29T05:34:47-07:00"
+    },
+    "im:rating": {
+     "label": "1"
+    },
+    "title": {
+     "label": "Instamart taking too long to deliver"
+    },
+    "content": {
+     "label": "The whole idea behind quick-commerce was built around swift deliveries. Recently I’ve observed instamart to show more than 20 minutes to deliver, before order is placed, even not during peak hours in almost all locations, and many times the orders only get delivered after 30 minutes due to the absurd and illogical order grouping being done by Swiggy."
+    }
+   },
+   {
+    "id": {
+     "label": "14973416830"
+    },
+    "updated": {
+     "label": "2026-12-29T05:11:43-07:00"
+    },
+    "im:rating": {
+     "label": "3"
+    },
+    "title": {
+     "label": "Dineout Loot"
+    },
+    "content": {
+     "label": "Dineout loots convenience fee in bookings and eats up actual discount. Fee is much higher than other apps. Be careful using Dineout."
+    }
+   },
+   {
+    "id": {
+     "label": "14973376144"
+    },
+    "updated": {
+     "label": "2026-12-29T05:00:03-07:00"
+    },
+    "im:rating": {
+     "label": "5"
+    },
+    "title": {
+     "label": "Nice service"
+    },
+    "content": {
+     "label": "Wounderfull"
+    }
+   },
+   {
+    "id": {
+     "label": "14973204824"
+    },
+    "updated": {
+     "label": "2026-12-29T04:07:27-07:00"
+    },
+    "im:rating": {
+     "label": "1"
+    },
+    "title": {
+     "label": "Late"
+    },
+    "content": {
+     "label": "Since 45 minutes it’s showing 9 minutes very very disappointing"
+    }
+   },
+   {
+    "id": {
+     "label": "14969964658"
+    },
+    "updated": {
+     "label": "2026-12-28T09:23:53-07:00"
+    },
+    "im:rating": {
+     "label": "1"
+    },
+    "title": {
+     "label": "The app doesn’t work on iPad"
+    },
+    "content": {
+     "label": "The app doesn’t work on iPad"
+    }
+   },
+   {
+    "id": {
+     "label": "14969851173"
+    },
+    "updated": {
+     "label": "2026-12-28T08:53:01-07:00"
+    },
+    "im:rating": {
+     "label": "5"
+    },
+    "title": {
+     "label": "My go to app for ordering anything"
+    },
+    "content": {
+     "label": "Never had too much trouble with ordering. Usual no clubbing also on delivery, plus great variety on instamart with discounts. And ofc good dining offers as well. Overall good experience"
+    }
+   },
+   {
+    "id": {
+     "label": "14968957360"
+    },
+    "updated": {
+     "label": "2026-12-28T04:45:26-07:00"
+    },
+    "im:rating": {
+     "label": "1"
+    },
+    "title": {
+     "label": "Fraud"
+    },
+    "content": {
+     "label": "I ordered my food. Delivery person picked the order but did not deliver my order . And i cant contact with customer care also. This is a very shameful act. Opening an application and doing fraud is a regular thing for you people these days. Disgusting. It’s good to stay away from such application."
+    }
+   }
+  ]
+ }
+}

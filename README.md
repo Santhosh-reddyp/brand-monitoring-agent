@@ -2,7 +2,7 @@
 
 **Live app:** https://brand-monitoring-agent.streamlit.app
 
-Reads real customer reviews, notices when sentiment shifts, works out why, drafts replies and alerts a person.
+Type any brand. It reads real public posts, notices when sentiment shifts, works out why, drafts replies and alerts a person.
 Rebuilt in December 2026 from the design of my AI Mini Agents internship project. All results below come from this version.
 
 ## Start (Mac)
@@ -39,7 +39,8 @@ python -m pytest -q                            # tests
 |---|---|---|
 | Airline tweets | 14,640 tweets, Feb 2015 (Kaggle "Twitter US Airline Sentiment", Crowdflower, CC BY-NC-SA 4.0) | Judged by people |
 | Google Play | 288,065 reviews of 395 apps (Grano et al., University of Zurich) | Star rating |
-| Live App Store | Newest reviews of any app, up to 500 per fetch, from Apple's public feed | Star rating |
+| Any brand, live | App Store reviews if the brand has a well-used app, otherwise public Hacker News comments (up to 1,000), last 12 months | Star rating, or none |
+| Live web | The agent searches Google through Gemini, at most 4 times a run, and cites the pages | None |
 
 Files are downloaded from the source and checked against a fingerprint. Reviewer names, emails, phone numbers and links
 are removed. The airline licence is non-commercial, so do not sell a product built on it.
@@ -51,7 +52,7 @@ are removed. The airline licence is non-commercial, so do not sell a product bui
    It is never tested on reviews it learned from. RoBERTa is optional: `pip install transformers torch`, then `--engine roberta`.
 3. **Detect shifts**: each day is compared with its previous 7 days. 2 standard deviations or more is flagged, allowing for days with few reviews.
 4. **Explain**: a topic model finds which complaints grew that day, with the reviews that show it.
-5. **Agent**: the language model picks its own next tool from 8, checks its explanation, drafts, escalates and reports.
+5. **Agent**: the language model picks its own next tool from 9, checks its explanation, drafts, escalates and reports.
 
 Rules enforced in code, not just requested in the prompt:
 
@@ -85,7 +86,10 @@ A language model may classify single reviews better, sarcasm especially. The fai
 
 ## Limits
 
+- Any brand can be searched, but small or local brands may have few posts. Then there are no charts, only web research.
+- Names that are common words or shared by several companies can pull in unrelated posts.
+- Hacker News is mostly people in tech, so its mood is not a customer survey.
 - Hinglish and other Indian languages are scored poorly: the training reviews are mostly English.
-- On the public site, each visitor gets 3 agent runs a day (25 in total) and a private approval queue that is cleared on restart.
+- On the public site, each visitor gets 5 agent runs a day (25 in total) and a private approval queue that is cleared on restart.
 - A shift needs at least 4 earlier days with 10+ reviews each, so small apps need several fetches over time.
 - Free model plans may use what you send to improve their products. Do not use one with a company's private data.

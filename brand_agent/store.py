@@ -53,7 +53,7 @@ def decide(n: int, status: str, body: str | None = None) -> None:
                   (status, _now(), body, n, OWNER.get()))
 
 
-def claim_run(per_visitor: int = 3, per_day: int = 25) -> str | None:
+def claim_run(per_visitor: int = 5, per_day: int = 25) -> str | None:
     """Count one agent run. Returns a reason if the website's shared model key has been used enough today."""
     day = _now()[:10]
     with closing(_db()) as c, c:

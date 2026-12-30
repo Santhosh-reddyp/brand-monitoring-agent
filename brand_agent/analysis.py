@@ -50,7 +50,8 @@ def themes(df: pd.DataFrame, k: int = 8):
     neg = df[(df["label"] == "negative") & (df["text"].str.split().str.len() >= 4)].copy()
     if len(neg) < 40:
         return neg.assign(theme=-1, weight=0.0), {}
-    vec = TfidfVectorizer(stop_words=list(ENGLISH_STOP_WORDS | _NOISE), min_df=3, max_df=0.4,
+    own_name = set(str(df["brand"].iloc[0]).lower().split())
+    vec = TfidfVectorizer(stop_words=list(ENGLISH_STOP_WORDS | _NOISE | own_name), min_df=3, max_df=0.4,
                           token_pattern=r"(?u)\b[a-zA-Z]{3,}\b")
     x = vec.fit_transform(neg["text"].str.lower().str.replace("['\u2019]", "", regex=True))
     k = min(k, max(2, len(neg) // 25))
@@ -61,6 +62,17 @@ def themes(df: pd.DataFrame, k: int = 8):
     neg["theme"], neg["weight"] = w.argmax(1), w.max(1)
     neg.loc[neg["weight"] <= 1e-9, "theme"] = -1
     return neg, names
+
+
+def biggest_complaints(df: pd.DataFrame, top: int = 5, quotes: int = 3) -> list[dict]:
+    """The complaint themes that matter most over the whole period."""
+    neg, names = themes(df)
+    out = []
+    for i, name in names.items():
+        hits = neg[neg["theme"] == i].sort_values(["weight", "confidence"], ascending=False)
+        out.append({"theme": name, "posts": len(hits), "share_of_all_posts": round(len(hits) / len(df), 3),
+                    "examples": [{"id": r.id, "text": r.text[:300]} for r in hits.head(quotes).itertuples()]})
+    return sorted(out, key=lambda t: -t["posts"])[:top]
 
 
 def explain(df: pd.DataFrame, day, quotes: int = 3) -> dict:

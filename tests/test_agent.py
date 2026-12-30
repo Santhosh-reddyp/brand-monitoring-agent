@@ -33,12 +33,14 @@ def test_apple_feed():
 def test_live_collection_adds_up_across_days(monkeypatch):
     pages = {1: FEED}
     def get(url, **k):
+        if "algolia" in url:
+            return NS(status_code=200, json=lambda: {"hits": []}, raise_for_status=lambda: None)
         n = int(url.split("page=")[1].split("/")[0])
         return NS(status_code=200, json=lambda: pages.get(n, {"feed": {}}), raise_for_status=lambda: None)
     monkeypatch.setattr(sources.requests, "get", get)
     monkeypatch.setattr(sources.time, "sleep", lambda s: None)
-    assert len(sources.fetch_live("Swiggy", app_id="989540920")) == 7
-    assert len(sources.fetch_live("Swiggy", app_id="989540920")) == 7  # same reviews, no duplicates
+    assert len(sources.fetch_live("Swiggy", app_id="989540920")[0]) == 7
+    assert len(sources.fetch_live("Swiggy", app_id="989540920")[0]) == 7  # same reviews, no duplicates
     assert len(sources.load_live()) == 7
 
 
@@ -122,29 +124,65 @@ def test_agent_loop_recovers_and_finishes(telegram):
 
 
 def test_agent_stops_at_the_step_limit(telegram):
-    model = ScriptedModel([("list_brands", {})] * 50)
+    model = ScriptedModel([("find_shifts", {"brand": "Telegram"})] * 50)
     out = agent.run(telegram, "Investigate", client=model, model="scripted", max_steps=5)
     assert not out["finished"] and len(out["trace"]) == 5
 
 
-def test_busy_model_is_replaced_and_never_waits_silently(monkeypatch):
-    from openai import APIStatusError, APITimeoutError
-    def fail(kind, **attrs):  # the real error types, without a network
-        e = kind.__new__(kind)
-        e.message = "busy"
-        e.__dict__.update(attrs)
-        return e
+def test_busy_model_hands_its_work_to_a_backup(telegram, monkeypatch):
+    from openai import APIStatusError
     monkeypatch.setattr(agent.time, "sleep", lambda s: None)
-    asked, notes = [], []
+    monkeypatch.setitem(agent.BACKUPS, "a", ["b"])
+    ids = [x["id"] for x in analysis.explain(telegram, DAY)["themes"][0]["examples"]]
+    first = ScriptedModel([("explain_day", {"brand": "Telegram", "day": DAY})])
+    second = ScriptedModel([("finish_report", {"brand": "Telegram", "headline": "h", "report": "r", "evidence_ids": ids})])
     def create(model, **k):
-        asked.append(model)
-        if model == "a":
-            raise fail(APITimeoutError)
-        if model == "b":
-            raise fail(APIStatusError, status_code=503)
-        return "answer"
-    client = NS(chat=NS(completions=NS(create=create)))
-    assert agent.ask_model(client, ["a", "b", "c"], [], notes.append) == ("answer", "c")
-    assert asked == ["a", "b", "b", "c"] and len(notes) >= 4
-    with pytest.raises(agent.ModelUnavailable, match="overloaded"):
-        agent.ask_model(client, ["b"], [], notes.append)
+        if model == "a" and not first.moves:  # its free limit runs out half way
+            e = APIStatusError.__new__(APIStatusError)
+            e.message, e.status_code = "quota GenerateRequestsPerDay", 429
+            raise e
+        return (first if model == "a" else second).create(model, **k)
+    notes = []
+    out = agent.run(telegram, "Investigate", client=NS(chat=NS(completions=NS(create=create))), model="a", on_note=notes.append)
+    assert out["finished"] and out["model"] == "b" and any("Switching" in n for n in notes)
+    assert ids[0] in second.sent[0][-1]["content"]  # the backup was given the evidence already found
+
+
+HN = json.loads((Path(__file__).parent / "real_samples/hacker_news_nvidia.json").read_text(encoding="utf-8"))
+
+
+def test_discussions_keep_only_what_is_about_the_brand():
+    d = sources.clean(sources.parse_discussions(HN, "nvidia"))
+    assert len(d) == 2 and d["text"].str.contains("nvidia", case=False).all()
+    assert not d["text"].str.contains("<p>|&quot;|orion_").any()
+    assert "powerful llm djinn" not in " ".join(d["text"])  # an earlier sentence that is not about the brand
+    assert route(next(d.assign(confidence=0.99).itertuples()))[0] == "human"
+
+
+def test_unrelated_app_is_not_mistaken_for_the_brand():
+    assert sources.mentions("Ola", "Ola: Book Cab, Auto") and not sources.mentions("Ola", "Cola Games")
+
+
+def test_brand_without_posts_can_still_be_researched(monkeypatch):
+    import pandas as pd
+    monkeypatch.setattr("brand_agent.web.search", lambda q: {
+        "answer": "a", "sources": [{"title": "t1", "url": "https://x.example/1"}, {"title": "t2", "url": "https://x.example/2"}],
+        "suggestions": ""})
+    empty = pd.DataFrame(columns=[*sources.COLUMNS, "label", "confidence", "score"])
+    model = ScriptedModel([("overview", {"brand": "Amul"}), ("web_search", {"question": "complaints"}),
+                           ("finish_report", {"brand": "Amul", "headline": "h", "report": "r", "evidence_ids": ["W1", "W2"]})])
+    out = agent.run(empty, "Investigate", client=model, model="scripted", brand="Amul")
+    assert out["finished"] and out["report"]["evidence"][0]["url"] == "https://x.example/1"
+    assert "web_search" in out["trace"][0]["result"]["error"]
+
+
+def test_web_searches_are_limited(monkeypatch, telegram):
+    monkeypatch.setattr("brand_agent.web.search", lambda q: {"answer": "a", "sources": [{"title": "t", "url": "https://x"}], "suggestions": ""})
+    box = Toolbox(telegram)
+    assert ["error" in box.web_search("x") for _ in range(5)] == [False] * 4 + [True]
+
+
+def test_overview_leads_with_the_biggest_complaints(telegram):
+    o = Toolbox(telegram).overview("Telegram")
+    posts = [c["posts"] for c in o["biggest_complaints"]]
+    assert posts == sorted(posts, reverse=True) and posts[0] > 100

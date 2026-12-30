@@ -8,7 +8,7 @@ from . import agent, analysis, sentiment, sources
 def main() -> None:
     p = argparse.ArgumentParser(prog="brand_agent", description="Brand monitoring agent on real customer reviews")
     sub = p.add_subparsers(dest="cmd", required=True)
-    f = sub.add_parser("fetch", help="collect today's App Store reviews for any brand")
+    f = sub.add_parser("fetch", help="collect recent public posts about any brand")
     f.add_argument("brand"); f.add_argument("--country", default="in"); f.add_argument("--app-id")
     for name, text in (("shifts", "list unusual days and their causes (no key needed)"),
                        ("run", "let the agent investigate (needs a model key)")):
@@ -23,9 +23,9 @@ def main() -> None:
     a = p.parse_args()
 
     if a.cmd == "fetch":
-        d = sources.fetch_live(a.brand, a.country, a.app_id)
-        print(f"{len(d)} real reviews saved, {d['time'].min():%d %b %Y} to {d['time'].max():%d %b %Y}, "
-              f"average {d['stars'].mean():.1f} stars")
+        d, where = sources.fetch_live(a.brand, a.country, a.app_id)
+        print(f"{len(d)} real posts saved from {where}, {d['time'].min():%d %b %Y} to {d['time'].max():%d %b %Y}"
+              if len(d) else "No collected posts. The website's agent can still search the web for this brand.")
     elif a.cmd == "evaluate":
         print("Macro-F1 is the fair score: it counts complaints, neutral and praise equally.")
         for source in ("airlines", "play"):

@@ -5,8 +5,9 @@ import re
 
 import pandas as pd
 
-from . import analysis, store
+from . import analysis, store, web
 
+MAX_SEARCHES = 4
 SURE = 0.8  # below this confidence a person handles the review
 SENSITIVE = re.compile(
     r"\b(fraud|scam\w*|cheat\w*|legal|lawyer|court|police|sue|suing|injur\w*|unsafe|danger\w*|harass\w*|abus\w*|threat\w*|"
@@ -17,6 +18,8 @@ PROMISES = re.compile(
 
 def route(row) -> tuple[str, str]:
     """Who should handle a review: the agent may draft, or a person must."""
+    if row.source == "discussion":
+        return "human", "a forum post, not a customer asking the brand for help"
     if SENSITIVE.search(row.text):
         return "human", "sensitive subject"
     if row.confidence < SURE:
@@ -30,12 +33,15 @@ def _fn(name: str, description: str, **props) -> dict:
         "type": "object", "properties": props, "required": [k for k in props if k not in optional]}}}
 
 
-_brand = lambda: {"type": "string", "description": "Exact brand name from list_brands"}  # noqa: E731
+_brand = lambda: {"type": "string", "description": "The brand being investigated"}  # noqa: E731
 _day = lambda: {"type": "string", "description": "Day as YYYY-MM-DD"}  # noqa: E731
 _ids = lambda d: {"type": "array", "items": {"type": "string"}, "description": d}  # noqa: E731
 
 SCHEMAS = [
-    _fn("list_brands", "Brands available, with review counts and date range."),
+    _fn("overview", "Start here. How much people wrote, how negative it is, and the biggest complaints over the whole "
+        "period with real examples.", brand=_brand()),
+    _fn("web_search", f"Search the live web for news, reviews and forum posts about the brand. At most {MAX_SEARCHES} "
+        "per run. Returns an answer and source ids such as W1 that you can cite.", question={"type": "string"}),
     _fn("find_shifts", "Days when a brand's sentiment moved unusually against its previous 7 days. Worst first.",
         brand=_brand()),
     _fn("explain_day", "Which complaint themes grew on a day versus the 7 days before, with real example reviews.",
@@ -49,19 +55,23 @@ SCHEMAS = [
         review_id={"type": "string"}, reply={"type": "string", "description": "Under 60 words"}),
     _fn("escalate", "Alert the brand team to an issue that needs a human decision.",
         brand=_brand(), title={"type": "string"}, reason={"type": "string"},
-        severity={"type": "string", "enum": ["low", "medium", "high"]}, review_ids=_ids("Reviews that show it")),
+        severity={"type": "string", "enum": ["low", "medium", "high"]}, review_ids=_ids("Review or web source ids that show it")),
     _fn("finish_report", "Save the final report and stop. Call this last.",
         brand=_brand(), headline={"type": "string"},
         report={"type": "string", "description": "Plain-language: what changed, why, what to do. Under 200 words."},
-        evidence_ids=_ids("2 or more review ids you were actually shown")),
+        evidence_ids=_ids("2 or more review ids or web source ids you were actually shown")),
 ]
 
 
 class Toolbox:
     """Runs tools for one agent run and remembers which reviews the agent was really shown."""
 
-    def __init__(self, data: pd.DataFrame):
+    def __init__(self, data: pd.DataFrame, brand: str | None = None):
         self.data = data
+        self.name = brand or str(data["brand"].iloc[0])
+        self.web: dict[str, dict] = {}
+        self.searches = 0
+        self.suggestions: list[str] = []
         self.by_id = data.set_index("id", drop=False)
         self.seen: set[str] = set()
         self.queued: list[int] = []
@@ -76,9 +86,11 @@ class Toolbox:
             return {"error": f"{type(e).__name__}: {e}"}
 
     def _brand(self, brand: str) -> pd.DataFrame:
-        d = self.data[self.data["brand"].str.lower() == str(brand).lower()]
+        d = self.data[self.data["brand"].astype(str).str.lower() == str(brand).lower()]
+        if d.empty and str(brand).lower() != self.name.lower():
+            raise ValueError(f"You are investigating {self.name}, not '{brand}'")
         if d.empty:
-            raise ValueError(f"Unknown brand '{brand}'. Choose from {sorted(self.data['brand'].unique())}")
+            raise ValueError(f"There are no collected posts about {self.name}. Use web_search instead")
         return d
 
     def _show(self, rows, n: int) -> list[dict]:
@@ -89,9 +101,34 @@ class Toolbox:
                         "confidence": round(float(r.confidence), 2), "customer_text": r.text[:300]})
         return out
 
-    def list_brands(self) -> dict:
-        return {"brands": [{"brand": b, "reviews": len(g), "from": str(g["time"].min().date()),
-                            "to": str(g["time"].max().date())} for b, g in self.data.groupby("brand")]}
+    def overview(self, brand: str) -> dict:
+        d = self._brand(brand)
+        top = analysis.biggest_complaints(d)
+        self.seen |= {x["id"] for t in top for x in t["examples"]}
+        out = {"posts": len(d), "from": str(d["time"].min().date()), "to": str(d["time"].max().date()),
+               "kind": str(d["source"].iloc[0]), "negative_share": round(float((d["label"] == "negative").mean()), 2),
+               "biggest_complaints": top}
+        if not top:
+            out["most_negative_posts"] = self._show(d.sort_values("score"), 5)
+        if len(d) < 50:
+            out["warning"] = "Very few posts. Do not draw conclusions from percentages; rely on web_search."
+        return out
+
+    def web_search(self, question: str) -> dict:
+        if self.searches >= MAX_SEARCHES:
+            return {"error": "No searches left. Work with what you have."}
+        self.searches += 1
+        q = question if self.name.lower() in question.lower() else f"{self.name}: {question}"
+        got = web.search(q[:400])
+        ids = []
+        for s in got["sources"]:
+            i = f"W{len(self.web) + 1}"
+            self.web[i] = s
+            self.seen.add(i)
+            ids.append({"id": i, "page": s["title"]})
+        if got["suggestions"]:
+            self.suggestions.append(got["suggestions"])
+        return {"web_answer": got["answer"], "sources": ids, "searches_left": MAX_SEARCHES - self.searches}
 
     def find_shifts(self, brand: str) -> dict:
         d = self._brand(brand)
@@ -133,7 +170,7 @@ class Toolbox:
         return out
 
     def draft_reply(self, review_id: str, reply: str) -> dict:
-        if review_id not in self.seen:
+        if review_id not in self.seen or review_id in self.web:
             return {"error": "You have not been shown that review id. Use triage first."}
         row = self.by_id.loc[review_id]
         who, why = route(row)
@@ -148,19 +185,20 @@ class Toolbox:
         return {"queued": n, "status": "waiting for a person to approve"}
 
     def escalate(self, brand: str, title: str, reason: str, severity: str, review_ids: list[str]) -> dict:
-        self._brand(brand)
         unknown = [i for i in review_ids if i not in self.seen]
         if unknown or not review_ids:
             return {"error": f"Give review ids you were actually shown. Not recognised: {unknown}"}
-        n = store.add("alert", brand, title, reason, review_ids, severity)
+        n = store.add("alert", self.name, title, reason, review_ids, severity)
         self.queued.append(n)
         return {"queued": n, "status": "brand team alerted in the queue"}
 
     def finish_report(self, brand: str, headline: str, report: str, evidence_ids: list[str]) -> dict:
-        self._brand(brand)
         unknown = [i for i in evidence_ids if i not in self.seen]
         if unknown or len(set(evidence_ids)) < 2:
             return {"error": f"Needs 2+ review ids you were actually shown. Not recognised: {unknown}"}
-        self.report = {"brand": brand, "headline": headline, "report": report,
-                       "evidence": [{"id": i, "text": self.by_id.loc[i, "text"]} for i in dict.fromkeys(evidence_ids)]}
+        self.report = {"brand": self.name, "headline": headline, "report": report,
+                       "suggestions": self.suggestions,
+                       "evidence": [{"id": i, "text": self.web[i]["title"], "url": self.web[i]["url"]} if i in self.web
+                                    else {"id": i, "text": self.by_id.loc[i, "text"]}
+                                    for i in dict.fromkeys(evidence_ids)]}
         return {"saved": True}

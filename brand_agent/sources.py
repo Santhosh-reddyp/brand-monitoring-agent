@@ -4,11 +4,12 @@ id, brand, text, time (UTC), truth (negative/neutral/positive or None), stars (o
 
   airlines  - 14,640 real tweets to US airlines, Feb 2015, labelled by people (Kaggle/Crowdflower)
   play      - real Google Play reviews, 2016-2017 (Grano et al., University of Zurich)
-  live      - today's reviews from Apple's public App Store feed, for any app
+  live      - any brand: App Store reviews if it has a well-used app, otherwise public Hacker News discussions
 """
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import time
 from pathlib import Path
@@ -113,15 +114,19 @@ def load_play() -> pd.DataFrame:
     return clean(df)
 
 
-def find_app(name: str, country: str = "in") -> tuple[str, str]:
-    """App Store search: brand name -> (app id, app name)."""
+def find_app(name: str, country: str = "in") -> tuple[str, str] | None:
+    """App Store search: brand name -> (app id, app name), only if the app really carries the brand's name."""
     r = requests.get("https://itunes.apple.com/search",
-                     params={"term": name, "country": country, "entity": "software", "limit": 1}, timeout=30)
+                     params={"term": name, "country": country, "entity": "software", "limit": 5}, timeout=30)
     r.raise_for_status()
-    hits = r.json().get("results", [])
-    if not hits:
-        raise ValueError(f"No app called '{name}' in the {country.upper()} App Store.")
-    return str(hits[0]["trackId"]), hits[0]["trackName"]
+    for hit in r.json().get("results", []):
+        if mentions(name, f"{hit.get('trackName', '')} {hit.get('sellerName', '')}"):
+            return str(hit["trackId"]), hit["trackName"]
+    return None
+
+
+def mentions(brand: str, text: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(brand.lower())}(?!\w)", text.lower()) is not None
 
 
 def parse_feed(payload: dict, brand: str) -> pd.DataFrame:
@@ -144,34 +149,86 @@ def parse_feed(payload: dict, brand: str) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
-def fetch_live(brand: str, country: str = "in", app_id: str | None = None, pages: int = 10) -> pd.DataFrame:
-    """Newest reviews for an app (the feed holds at most 500). Adds to what was collected before."""
-    if app_id is None:
-        app_id, found = find_app(brand, country)
-        print(f"Matched '{brand}' to the app: {found}")
+def app_reviews(brand: str, app_id: str, country: str, pages: int = 10) -> pd.DataFrame:
+    """Newest App Store reviews (the feed holds at most 500)."""
     frames = []
     for page in range(1, pages + 1):
         url = f"https://itunes.apple.com/{country}/rss/customerreviews/page={page}/id={app_id}/sortby=mostrecent/json"
         r = requests.get(url, timeout=30)
         if r.status_code != 200:
-            if page == 1:
-                r.raise_for_status()
             break
         got = parse_feed(r.json(), brand)
         if got.empty:
             break
         frames.append(got)
-        time.sleep(0.5)
-    if not frames:
-        raise ValueError(f"Apple's feed has no reviews for {brand} ({country.upper()}).")
-    new = pd.concat(frames, ignore_index=True)
-    path = DATA / f"live_{re.sub(r'[^a-z0-9]+', '_', brand.lower())}_{country}.csv"
+        time.sleep(0.3)
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=COLUMNS)
+
+
+def about_brand(text: str, brand: str) -> str:
+    """Keep the sentences that name the brand, plus the one after, so sentiment is about the brand."""
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    parts = re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", text))
+    keep = sorted({j for i, p in enumerate(parts) if mentions(brand, p) for j in (i, i + 1) if j < len(parts)})
+    return " ".join(parts[j] for j in keep)[:500]
+
+
+def parse_discussions(payload: dict, brand: str) -> pd.DataFrame:
+    """Hacker News comments -> our columns. Author names are not kept."""
+    rows = []
+    for h in payload.get("hits", []):
+        text = about_brand(h.get("comment_text") or "", brand)
+        if text:
+            rows.append({"id": "hn" + str(h["objectID"]), "brand": brand, "text": text,
+                         "time": pd.to_datetime(h["created_at"], utc=True), "truth": None, "stars": float("nan"),
+                         "source": "discussion"})
+    return pd.DataFrame(rows, columns=COLUMNS)
+
+
+def discussions(brand: str) -> pd.DataFrame:
+    r = requests.get("https://hn.algolia.com/api/v1/search_by_date",
+                     params={"query": f'"{brand}"', "tags": "comment", "hitsPerPage": 1000}, timeout=40)
+    r.raise_for_status()
+    return parse_discussions(r.json(), brand)
+
+
+def fetch_live(brand: str, country: str = "in", app_id: str | None = None) -> tuple[pd.DataFrame, str]:
+    """Recent public posts about any brand, and a sentence saying where they came from.
+
+    One kind of source at a time: app reviews and forum talk have different normal moods, so mixing them
+    would create fake shifts. May return no posts at all; the agent can still search the web.
+    """
+    year_ago = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=365)
+    recent = lambda d: d[d["time"] >= year_ago] if len(d) else d  # noqa: E731
+    new, where, failed = pd.DataFrame(columns=COLUMNS), "", 0
+    try:
+        app = (app_id, brand) if app_id else find_app(brand, country)
+        if app:
+            new, where = recent(app_reviews(brand, app[0], country)), f"App Store reviews of \u201c{app[1]}\u201d"
+    except requests.RequestException:
+        failed += 1
+    if len(new) < 50:
+        try:
+            talk = recent(discussions(brand))
+            if len(talk) > len(new):
+                new, where = talk, "public discussions on Hacker News"
+        except requests.RequestException:
+            failed += 1
+    if failed == 2:
+        raise ConnectionError("No source answered")
+    path = live_path(brand, country)
     if path.exists():
-        new = pd.concat([new, _read_live(path)], ignore_index=True)
-    new = clean(new)
+        old = _read_live(path)
+        if len(new) and len(old) and old["source"].iloc[0] == new["source"].iloc[0]:
+            new = pd.concat([new, old], ignore_index=True)
+    new = clean(new) if len(new) else new
     DATA.mkdir(exist_ok=True)
     new.to_csv(path, index=False)
-    return new
+    return new, where
+
+
+def live_path(brand: str, country: str) -> Path:
+    return DATA / f"live_{re.sub(r'[^a-z0-9]+', '_', brand.lower())}_{country}.csv"
 
 
 def _read_live(path: Path) -> pd.DataFrame:
@@ -184,7 +241,8 @@ def load_live() -> pd.DataFrame:
     files = sorted(DATA.glob("live_*.csv"))
     if not files:
         raise FileNotFoundError("No live reviews yet. Run:  python -m brand_agent fetch Swiggy")
-    return pd.concat([_read_live(f) for f in files], ignore_index=True)
+    return pd.concat([d for d in map(_read_live, files) if len(d)] or [pd.DataFrame(columns=COLUMNS)],
+                     ignore_index=True)
 
 
 def load(source: str) -> pd.DataFrame:

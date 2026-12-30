@@ -40,7 +40,8 @@ PROVIDERS = {
 
 
 # If the first model is busy or slow, try the next. Free Gemini models only.
-BACKUPS = {"gemini-3.8-flash": ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]}
+BACKUPS = {"gemini-3.8-flash": ["gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.1-flash-lite"]}
+_resting: dict[str, float] = {}  # model -> time until which not to ask it, after its free limit ran out
 
 
 class ModelUnavailable(RuntimeError):
@@ -65,11 +66,13 @@ def ask_model(client, model: str, messages: list, note):
         except APIConnectionError:
             problem = "it could not be reached"
         except APIStatusError as e:
-            text = str(e.message).lower()
+            text = f"{e.message} {getattr(e, 'body', '')}".lower()
             print(f"model {model}: {e.status_code} {text[:300]}", flush=True)
             if e.status_code in (401, 403) or "api key" in text or "api_key" in text:
                 raise KeyProblem("The model key was not accepted. Check it in the app's Secrets.") from None
             if e.status_code in (400, 404) or "perday" in re.sub(r"[ _]", "", text):
+                if e.status_code == 429:
+                    _resting[model] = time.time() + 3 * 3600
                 raise ModelUnavailable("its free limit for today is used up" if e.status_code == 429
                                        else f"it is not available (error {e.status_code})") from None
             problem = "its free limit is used up for now" if e.status_code == 429 else "it is overloaded"
@@ -77,6 +80,8 @@ def ask_model(client, model: str, messages: list, note):
             wait = 20 if "limit" in problem else 4
             note(f"{model}: {problem}. Waiting {wait} seconds")
             time.sleep(wait)
+    if "limit" in problem:
+        _resting[model] = time.time() + 600
     raise ModelUnavailable(problem)
 
 
@@ -116,6 +121,9 @@ def run(data, task: str, client=None, model: str | None = None, max_steps: int =
     box = Toolbox(data, brand)
     note = on_note or (lambda text: None)
     backups = list(BACKUPS.get(model, []))
+    ready = [m for m in (model, *backups) if _resting.get(m, 0) < time.time()]
+    if ready:
+        model, backups = ready[0], ready[1:]
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": f"Brand: {box.name}\n{task}"}]
     start = list(messages)
     trace, last_text, nudged = [], "", False

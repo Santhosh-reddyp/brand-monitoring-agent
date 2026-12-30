@@ -146,6 +146,7 @@ def test_busy_model_hands_its_work_to_a_backup(telegram, monkeypatch):
     out = agent.run(telegram, "Investigate", client=NS(chat=NS(completions=NS(create=create))), model="a", on_note=notes.append)
     assert out["finished"] and out["model"] == "b" and any("Switching" in n for n in notes)
     assert ids[0] in second.sent[0][-1]["content"]  # the backup was given the evidence already found
+    assert agent._resting.pop("a") > agent.time.time() + 3600  # and the used-up model is not asked again for a while
 
 
 HN = json.loads((Path(__file__).parent / "real_samples/hacker_news_nvidia.json").read_text(encoding="utf-8"))

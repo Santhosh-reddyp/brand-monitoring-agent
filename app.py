@@ -1,5 +1,6 @@
 """Dashboard.  streamlit run app.py"""
 import json
+import re
 import uuid
 
 import altair as alt
@@ -15,6 +16,15 @@ st.set_page_config(page_title="Brand monitor", layout="wide")
 store.OWNER.set(st.session_state.setdefault("visitor", uuid.uuid4().hex))
 
 
+RUDE = re.compile(r"\b(f+u+c+k\w*|s+h+i+t+\w*|bitch\w*|bastard\w*|asshole\w*|cunt\w*|chutiya\w*|ch[uo]+t\w*|lode|lund|lauda\w*|"
+                  r"madarchod\w*|bhench\w*|behench\w*|bhosd\w*|gand|gaand\w*|bhangi\w*|randi)\b", re.I)
+
+
+def quote(text: str, n: int = 400) -> str:
+    """A customer's words for the screen, with abuse masked."""
+    return f"\u201c{RUDE.sub(lambda m: m[0][0] + '***', text[:n])}\u201d"
+
+
 @st.cache_data(show_spinner="Reading and scoring real reviews...", max_entries=6)
 def scored(source: str) -> pd.DataFrame:
     return sentiment.load_scored(source)
@@ -22,7 +32,7 @@ def scored(source: str) -> pd.DataFrame:
 
 @st.cache_data(ttl=3600, show_spinner="Collecting what people are saying...", max_entries=50)
 def collect(name: str, country: str) -> tuple[pd.DataFrame, str]:
-    """At most once an hour per brand, however many people visit."""
+    """App reviews, Bluesky or Hacker News. At most once an hour per brand, however many people visit."""
     posts, where = sources.fetch_live(name, country)
     if posts.empty:
         return posts.assign(label=None, confidence=None, score=None), where
@@ -81,7 +91,7 @@ tab_watch, tab_agent, tab_queue = st.tabs(["What changed", "Run the agent", "App
 with tab_watch:
     if not enough:
         for post in df.sort_values("time", ascending=False).head(10).itertuples() if len(df) else []:
-            st.text(f"{post.time:%d %b %Y}: \u201c{post.text[:300]}\u201d")
+            st.text(f"{post.time:%d %b %Y}: {quote(post.text, 300)}")
     else:
         big = analysis.biggest_complaints(df, top=3, quotes=2)
         if big:
@@ -91,7 +101,7 @@ with tab_watch:
                     st.markdown(f"**{t['theme']}**")
                     st.write(f"{t['posts']} posts, {t['share_of_all_posts']:.0%} of the total")
                     for ex in t["examples"]:
-                        st.text(f"\u201c{ex['text'][:220]}\u201d")
+                        st.text(quote(ex["text"], 220))
         st.subheader("How the mood moved")
         if days["z"].notna().sum() == 0:
             st.info("Not enough history to judge shifts yet. It needs 4 earlier days with at least 10 reviews each.")
@@ -125,7 +135,7 @@ with tab_watch:
                 st.write(f"{t['reviews_today']} reviews. Grew from {t['share_before']:.1%} to {t['share_today']:.1%} "
                          "of everything customers wrote.")
                 for ex in t["examples"]:
-                    st.text(f"\u201c{ex['text']}\u201d")
+                    st.text(quote(ex["text"]))
 
 with tab_agent:
     task = st.text_area("Instruction", f"Investigate {brand} and brief the brand team.", key=f"task-{brand}")
@@ -158,7 +168,7 @@ with tab_agent:
             if ev.get("url"):
                 st.link_button(ev["text"][:90], ev["url"], type="tertiary", icon=":material/link:")
             else:
-                st.text(f"\u201c{ev['text']}\u201d")
+                st.text(quote(ev["text"]))
         for html in r.get("suggestions", []):
             st.html(html)  # Google asks for its related searches to be shown with grounded answers
         with st.expander("Every step the agent took"):

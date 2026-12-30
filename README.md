@@ -39,8 +39,8 @@ python -m pytest -q                            # tests
 |---|---|---|
 | Airline tweets | 14,640 tweets, Feb 2015 (Kaggle "Twitter US Airline Sentiment", Crowdflower, CC BY-NC-SA 4.0) | Judged by people |
 | Google Play | 288,065 reviews of 395 apps (Grano et al., University of Zurich) | Star rating |
-| Any brand, live | App Store reviews if the brand has a well-used app, otherwise public Hacker News comments (up to 1,000), last 12 months | Star rating, or none |
-| Live web | The agent searches Google through Gemini, at most 4 times a run, and cites the pages | None |
+| Any brand, live | App Store reviews if the brand has a well-used app, otherwise public Bluesky posts (up to 500) or Hacker News comments (up to 1,000), whichever has more, last 12 months | Star rating, or none |
+| Live web | Google Search through Gemini if the key's plan allows it, otherwise articles people shared on Bluesky; always with links | None |
 
 Files are downloaded from the source and checked against a fingerprint. Reviewer names, emails, phone numbers and links
 are removed. The airline licence is non-commercial, so do not sell a product built on it.

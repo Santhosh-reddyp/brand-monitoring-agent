@@ -119,7 +119,9 @@ class Toolbox:
             return {"error": "No searches left. Work with what you have."}
         self.searches += 1
         q = question if self.name.lower() in question.lower() else f"{self.name}: {question}"
-        got = web.search(q[:400])
+        got = web.search(q[:400], self.name)
+        if got.get("same_each_time"):
+            self.searches = MAX_SEARCHES  # asking again would return the same articles
         ids = []
         for s in got["sources"]:
             i = f"W{len(self.web) + 1}"

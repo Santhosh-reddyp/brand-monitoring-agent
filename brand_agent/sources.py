@@ -4,7 +4,7 @@ id, brand, text, time (UTC), truth (negative/neutral/positive or None), stars (o
 
   airlines  - 14,640 real tweets to US airlines, Feb 2015, labelled by people (Kaggle/Crowdflower)
   play      - real Google Play reviews, 2016-2017 (Grano et al., University of Zurich)
-  live      - any brand: App Store reviews if it has a well-used app, otherwise public Hacker News discussions
+  live      - any brand: App Store reviews if it has a well-used app, otherwise public posts from Bluesky or Hacker News
 """
 from __future__ import annotations
 
@@ -168,6 +168,7 @@ def app_reviews(brand: str, app_id: str, country: str, pages: int = 10) -> pd.Da
 def about_brand(text: str, brand: str) -> str:
     """Keep the sentences that name the brand, plus the one after, so sentiment is about the brand."""
     text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    text = re.sub(r"\S+/\S*", " ", text)  # a web address that contains the name is not talk about the brand
     parts = re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", text))
     keep = sorted({j for i, p in enumerate(parts) if mentions(brand, p) for j in (i, i + 1) if j < len(parts)})
     return " ".join(parts[j] for j in keep)[:500]
@@ -192,6 +193,38 @@ def discussions(brand: str) -> pd.DataFrame:
     return parse_discussions(r.json(), brand)
 
 
+def bluesky_search(brand: str, sort: str = "latest", pages: int = 5) -> list[dict]:
+    """Public English posts from Bluesky's open search (no account or key needed)."""
+    posts, cursor = [], None
+    for _ in range(pages):
+        r = requests.get("https://api.bsky.app/xrpc/app.bsky.feed.searchPosts", timeout=30,
+                         params={"q": f'"{brand}"', "limit": 100, "sort": sort, "lang": "en",
+                                 **({"cursor": cursor} if cursor else {})})
+        if r.status_code != 200:
+            if not posts:
+                r.raise_for_status()
+            break
+        page = r.json()
+        posts += page.get("posts", [])
+        cursor = page.get("cursor")
+        if not cursor or not page.get("posts"):
+            break
+        time.sleep(0.3)
+    return posts
+
+
+def parse_bluesky(posts: list[dict], brand: str) -> pd.DataFrame:
+    """Bluesky posts -> our columns. Author names are not kept."""
+    rows = []
+    for p in posts:
+        text = about_brand(p.get("record", {}).get("text") or "", brand)
+        when = pd.to_datetime(p.get("indexedAt"), utc=True, errors="coerce")
+        if text and not pd.isna(when):
+            rows.append({"id": "bs" + p["uri"].rsplit("/", 1)[-1], "brand": brand, "text": text, "time": when,
+                         "truth": None, "stars": float("nan"), "source": "discussion"})
+    return pd.DataFrame(rows, columns=COLUMNS)
+
+
 def fetch_live(brand: str, country: str = "in", app_id: str | None = None) -> tuple[pd.DataFrame, str]:
     """Recent public posts about any brand, and a sentence saying where they came from.
 
@@ -208,13 +241,16 @@ def fetch_live(brand: str, country: str = "in", app_id: str | None = None) -> tu
     except requests.RequestException:
         failed += 1
     if len(new) < 50:
-        try:
-            talk = recent(discussions(brand))
-            if len(talk) > len(new):
-                new, where = talk, "public discussions on Hacker News"
-        except requests.RequestException:
-            failed += 1
-    if failed == 2:
+        for place, get in (("Bluesky", lambda: parse_bluesky(bluesky_search(brand), brand)),
+                           ("Hacker News", lambda: discussions(brand))):
+            try:
+                talk = recent(get())
+                if len(talk) > len(new):
+                    new, where = talk, f"public discussions on {place}"
+            except requests.RequestException as e:
+                print(f"{place}: {type(e).__name__} {e}", flush=True)
+                failed += 1
+    if failed == 3:
         raise ConnectionError("No source answered")
     path = live_path(brand, country)
     if path.exists():

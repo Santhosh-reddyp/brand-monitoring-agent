@@ -1,0 +1,26 @@
+{
+ "posts": [
+  {
+   "uri": "at://removed/app.bsky.feed.post/3n5veyzlfx22h",
+   "indexedAt": "2026-12-30T14:30:03.044Z",
+   "record": {
+    "text": "Yo no sabía que lo necesitaba hasta que lo vi:\nninagatojoyeria.com/product/amul...\nEste será mi regalo de mí para mí este año... espero",
+    "embed": {
+     "$type": "app.bsky.embed.external",
+     "external": {
+      "description": "Dije en Plata ley 950 Tamaño dije: 20mm apróx. Tamaño cuerda: Largo 70 cm Cada producto de Niña Gato Joyería lo fabricamos a mano con amor en nuestro taller.",
+      "title": "Amuleto Sin Fin - Niña Gato Joyería",
+      "uri": "https://ninagatojoyeria.com/product/amuleto-sin-fin/"
+     }
+    }
+   }
+  },
+  {
+   "uri": "at://removed/app.bsky.feed.post/3n5sajytamp2j",
+   "indexedAt": "2026-12-29T08:32:04.246Z",
+   "record": {
+    "text": "Looking for factory or operator work in 2026? Here is a helpful guide to navigating Amul Dairy staff jobs, eligibility, and safe application steps.\n\nhttps://mihir2027.blogspot.com/2026/12/your-practical-guide-to-amul-dairy.html"
+   }
+  }
+ ]
+}

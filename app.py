@@ -63,7 +63,7 @@ if len(df):
     st.caption(f"{len(df):,} real posts from {where}, {df['time'].min():%d %b %Y} to {df['time'].max():%d %b %Y}")
 if not enough:
     st.info(f"Only {len(df)} recent public posts about {brand} were found, too few for charts or percentages. "
-            "Open **Run the agent**: it searches the whole web for this brand.")
+            "Open **Run the agent**: it also looks for recent news about this brand.")
 
 if enough:
     days = analysis.daily(df).reset_index()
@@ -73,7 +73,7 @@ if enough:
     c2.metric("Days that got unusually worse", int((shift["direction"] == "worse").sum()))
     c3.metric("Waiting for your approval", len(pending))
     if df["source"].iloc[0] == "discussion":
-        st.caption("These are forum comments, mostly from people in tech, so they are not a survey of customers. "
+        st.caption("These are public posts, not a survey of customers, and some only mention the brand in passing. "
                    "The mood is estimated by a model trained on app reviews.")
 
 tab_watch, tab_agent, tab_queue = st.tabs(["What changed", "Run the agent", "Approvals"])

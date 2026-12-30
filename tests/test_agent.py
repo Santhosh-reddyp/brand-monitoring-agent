@@ -33,8 +33,8 @@ def test_apple_feed():
 def test_live_collection_adds_up_across_days(monkeypatch):
     pages = {1: FEED}
     def get(url, **k):
-        if "algolia" in url:
-            return NS(status_code=200, json=lambda: {"hits": []}, raise_for_status=lambda: None)
+        if "algolia" in url or "bsky" in url:
+            return NS(status_code=200, json=lambda: {"hits": [], "posts": []}, raise_for_status=lambda: None)
         n = int(url.split("page=")[1].split("/")[0])
         return NS(status_code=200, json=lambda: pages.get(n, {"feed": {}}), raise_for_status=lambda: None)
     monkeypatch.setattr(sources.requests, "get", get)
@@ -165,7 +165,7 @@ def test_unrelated_app_is_not_mistaken_for_the_brand():
 
 def test_brand_without_posts_can_still_be_researched(monkeypatch):
     import pandas as pd
-    monkeypatch.setattr("brand_agent.web.search", lambda q: {
+    monkeypatch.setattr("brand_agent.web.search", lambda q, b: {
         "answer": "a", "sources": [{"title": "t1", "url": "https://x.example/1"}, {"title": "t2", "url": "https://x.example/2"}],
         "suggestions": ""})
     empty = pd.DataFrame(columns=[*sources.COLUMNS, "label", "confidence", "score"])
@@ -177,7 +177,7 @@ def test_brand_without_posts_can_still_be_researched(monkeypatch):
 
 
 def test_web_searches_are_limited(monkeypatch, telegram):
-    monkeypatch.setattr("brand_agent.web.search", lambda q: {"answer": "a", "sources": [{"title": "t", "url": "https://x"}], "suggestions": ""})
+    monkeypatch.setattr("brand_agent.web.search", lambda q, b: {"answer": "a", "sources": [{"title": "t", "url": "https://x"}], "suggestions": ""})
     box = Toolbox(telegram)
     assert ["error" in box.web_search("x") for _ in range(5)] == [False] * 4 + [True]
 
@@ -186,3 +186,22 @@ def test_overview_leads_with_the_biggest_complaints(telegram):
     o = Toolbox(telegram).overview("Telegram")
     posts = [c["posts"] for c in o["biggest_complaints"]]
     assert posts == sorted(posts, reverse=True) and posts[0] > 100
+
+
+BSKY = json.loads((Path(__file__).parent / "real_samples/bluesky_amul.json").read_text(encoding="utf-8"))["posts"]
+
+
+def test_bluesky_ignores_a_web_address_that_only_contains_the_name():
+    d = sources.clean(sources.parse_bluesky(BSKY, "Amul"))
+    assert len(d) == 1 and "Amul Dairy staff jobs" in d["text"].iloc[0]  # not the Spanish amulet shop
+
+
+def test_research_falls_back_when_google_refuses(monkeypatch):
+    from brand_agent import web
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setattr(web, "_google_refused", False)
+    monkeypatch.setattr(web.requests, "post", lambda *a, **k: NS(status_code=404, text="no longer available"))
+    monkeypatch.setattr(web.sources, "bluesky_search", lambda *a, **k: BSKY)
+    with pytest.raises(ValueError, match="No recent articles"):  # the amulet shop is not news about Amul
+        web.search("q", "Amul")
+    assert web.search("q", "Joyería")["sources"][0]["url"].startswith("https://ninagatojoyeria.com")

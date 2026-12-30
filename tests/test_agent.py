@@ -128,16 +128,20 @@ def test_agent_stops_at_the_step_limit(telegram):
 
 
 def test_busy_model_is_replaced_and_never_waits_silently(monkeypatch):
-    import httpx
     from openai import APIStatusError, APITimeoutError
+    def fail(kind, **attrs):  # the real error types, without a network
+        e = kind.__new__(kind)
+        e.message = "busy"
+        e.__dict__.update(attrs)
+        return e
     monkeypatch.setattr(agent.time, "sleep", lambda s: None)
-    req, asked, notes = httpx.Request("POST", "http://x"), [], []
+    asked, notes = [], []
     def create(model, **k):
         asked.append(model)
         if model == "a":
-            raise APITimeoutError(req)
+            raise fail(APITimeoutError)
         if model == "b":
-            raise APIStatusError("busy", response=httpx.Response(503, request=req), body=None)
+            raise fail(APIStatusError, status_code=503)
         return "answer"
     client = NS(chat=NS(completions=NS(create=create)))
     assert agent.ask_model(client, ["a", "b", "c"], [], notes.append) == ("answer", "c")
